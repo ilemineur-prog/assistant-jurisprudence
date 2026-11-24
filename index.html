@@ -802,6 +802,11 @@ function resolveRevue(v){
   // correspondance partielle sur le nom complet
   const hit=REVUES.find(x=>x[1].toLowerCase().includes(low)&&low.length>=4);
   if(hit) return {abbr:hit[0],sug:'Abréviation suggérée : '+hit[0]+' ('+hit[1]+')'};
+  // titre inconnu tapé entièrement en capitales (sans points) -> majuscule initiale, reste en minuscules
+  if(!/\./.test(v) && v===v.toUpperCase() && /[A-ZÀ-Ý]{4,}/.test(v)){
+    const t=v.charAt(0)+v.slice(1).toLowerCase();
+    return {abbr:t,sug:'Revue non répertoriée — titre repris sous la forme : '+t};
+  }
   return {abbr:v,sug:'Revue non répertoriée — l\'abréviation saisie sera utilisée telle quelle.'};
 }
 
@@ -851,15 +856,61 @@ function yearOf(v){if(!v)return"";return v.split("-")[0];}
 function esc(s){return(s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");}
 function val(id){const e=document.getElementById(id);return e?e.value.trim():"";}
 
-/* capNom : met chaque mot en minuscules avec majuscule initiale (gère traits d'union).
-   Utilisé pour les REQUÉRANTS du Conseil d'État (aucune réduction en initiale). */
-function capWord(w){return w?w.split('-').map(x=>x?x.charAt(0).toUpperCase()+x.slice(1).toLowerCase():x).join('-'):w;}
+/* ===================== CASSE (majuscules / minuscules) =====================
+   Principe : une saisie entièrement en MAJUSCULES (ou entièrement en minuscules)
+   est remise dans la casse attendue par le Guide ; une saisie en casse mixte
+   volontaire (ex. « McDonald », « Brabant wallon ») est respectée. */
+const isMono=s=>s===s.toUpperCase()||s===s.toLowerCase();
+const cap1=x=>x?x.charAt(0).toUpperCase()+x.slice(1).toLowerCase():x;
+/* mot : majuscule initiale, reste en minuscules (traits d'union gérés) — sauf casse mixte volontaire */
+function capWord(w){
+  if(!w) return w;
+  return w.split('-').map(x=>{ if(!x||!isMono(x)) return x; return cap1(x); }).join('-');
+}
+/* petits mots qui restent en minuscules à l'intérieur d'un nom de lieu ou d'organisme */
+const PETITS_MOTS=new Set(['de','du','des','la','le','les','en','et','sur','sous','lez','au','aux','à','pour','wallon','occidentale','orientale']);
+/* Nom de lieu (siège, division, province, siège de justice de paix) :
+   « MONS » / « mons » -> « Mons » ; « MARCHE-EN-FAMENNE » -> « Marche-en-Famenne » ;
+   « BRAINE-L'ALLEUD » -> « Braine-l'Alleud » ; « BRABANT WALLON » -> « Brabant wallon ». */
+function placeFmt(raw){
+  let s=(raw||'').trim().replace(/’/g,"'");if(!s) return '';
+  if(!isMono(s)) return s.charAt(0).toUpperCase()+s.slice(1); // casse mixte : respectée
+  s=s.toLowerCase();
+  let i=0;
+  return s.split(/([\s-]+)/).map(seg=>{
+    if(!seg||/^[\s-]+$/.test(seg)) return seg;
+    const first=(i++===0);
+    const m=seg.match(/^([ld])'(.+)$/);           // l'Alleud, d'Audenarde
+    if(m) return (first?m[1].toUpperCase():m[1])+"'"+cap1(m[2]);
+    if(!first && PETITS_MOTS.has(seg)) return seg;
+    return cap1(seg);
+  }).join('');
+}
+/* Requérants (Conseil d'État / CCE) : noms propres, petits mots internes en minuscules,
+   initiales et sigles avec points en majuscules (S.A., A.S.B.L.). */
 function capNom(raw){
   let s=(raw||'').trim();if(!s)return'';
-  return s.split(/\s+/).map(tok=>{
-    if(/\./.test(tok)) return tok.toUpperCase(); // initiales -> majuscules
+  return s.split(/\s+/).map((tok,i)=>{
+    if(/\./.test(tok)) return tok.toUpperCase();
+    if(i>0 && isMono(tok) && PETITS_MOTS.has(tok.toLowerCase())) return tok.toLowerCase();
     return capWord(tok);
   }).join(' ');
+}
+/* Tome / partie : chiffre romain en majuscules (« i » -> « I ») */
+function tomeFmt(raw){const s=(raw||'').trim();return /^[ivxlcdm]+$/i.test(s)?s.toUpperCase():s;}
+/* N° de rôle général : codes en majuscules (« 2014/ar/1234 » -> « 2014/AR/1234 ») */
+function rgFmt(raw){return (raw||'').trim().toUpperCase();}
+/* Site : nom de domaine en minuscules (le chemin éventuel est conservé) */
+function siteFmt(raw){
+  const s=(raw||'').trim();if(!s) return '';
+  if(s===s.toUpperCase()) return s.toLowerCase();
+  return s.replace(/^((?:https?:\/\/)?[^\/]+)/i,m=>m.toLowerCase());
+}
+/* Passage précis : « POINT 12 » -> « point 12 » ; « b.2.2 » -> « B.2.2 » (considérant de la C.C.) */
+function passFmt(raw){
+  let s=(raw||'').trim();if(!s) return '';
+  s=s.replace(/[A-Za-zÀ-ÿ]{2,}/g,w=>w.toLowerCase());
+  return s.replace(/(^|[\s,])([a-zà-ÿ])(?=\.\d)/g,(m,a,b)=>a+b.toUpperCase());
 }
 
 /* --- Auteurs de notes / observations / ministère public ---
@@ -903,6 +954,11 @@ function fmtAuteurUn(raw){
   const isInit=t=>/\./.test(t)||/^[A-Za-zÀ-ÿ]$/.test(t);
   // Règle 2 : tout est en initiales -> signature, on conserve
   if(toks.every(isInit)) return toks.map(normInit).join(' ');
+  // Nom seul, sans prénom (« Dehon », « DEHON ») : c'est un nom, pas un prénom à réduire
+  if(toks.length===1) return capWord(toks[0]);
+  // Nom composé commençant par une particule (« Van Severen », « De Page », « Ter Meulen ») sans prénom
+  const PARTICULES=['van','de','der','den','del','della','di','da','du','des','le','la','von','ten','ter','vanden','vander','vande'];
+  if(PARTICULES.includes(toks[0].toLowerCase())) return toks.map(capWord).join(' ');
   // Prénom(s) + nom
   let i=0,pren=[];
   if(/\./.test(toks[0])){ while(i<toks.length && /\./.test(toks[i])){pren.push(normInit(toks[i]));i++;} }
@@ -921,7 +977,8 @@ function fmtAuteurs(raw){
 /* Chambre : applique les abréviations puis met le « e » ordinal en exposant.
    Un chiffre seul (ex. « 2 ») devient « 2e ch. » ; « 1 » devient « 1re ch. ». */
 function chamberFmt(raw){
-  let r=normChambre(raw);
+  // les mentions de chambre s'écrivent en minuscules (« 1re ch. », « réf. », « ch. cons. »)
+  let r=normChambre((raw||'').toLowerCase());
   let out=(r.out||'').trim();
   if(!out) return {html:'',text:'',sug:''};
   // si commence par un nombre et ne contient pas déjà « ch » : ajouter « ch. »
@@ -983,7 +1040,7 @@ function segRevue(prefix){
   let s=', <em>'+esc(abbr)+'</em>';
   const annee=val(prefix+'-annee'),livr=val(prefix+'-livr'),tome=val(prefix+'-tome'),page=val(prefix+'-page');
   if(annee) s+=', '+esc(annee)+(livr?'/'+esc(livr):'');
-  if(tome) s+=', '+esc(tome);
+  if(tome) s+=', '+esc(tomeFmt(tome));
   if(page) s+=', p. '+esc(page);
   return s;
 }
@@ -1071,7 +1128,12 @@ function segNote(tId,nId){
 function cantonFmt(raw){
   const s=(raw||'').trim();
   const m=s.match(/^(\d+)\s*(?:er|re|ère|e|ème|eme|ᵉ|°)?\s*(?:cant\.?|canton)?$/i);
-  if(!m) return esc(s);
+  if(!m){
+    // autre saisie (ex. « SIÈGE DE FLÉRON ») : minuscules, nom de lieu après « de » / « d' » en majuscule initiale
+    let t=s;
+    if(isMono(t)) t=t.toLowerCase().replace(/(\bde |\bd')([a-zà-ÿ])/g,(x,a,b)=>a+b.toUpperCase());
+    return esc(t);
+  }
   const n=m[1];
   return n+'<sup>'+(n==='1'?'er':'e')+'</sup> cant.';
 }
@@ -1079,7 +1141,7 @@ function cantonFmt(raw){
 function genOJ(){
   clearErr('oj');
   const cfg=OJ[document.getElementById('oj-type').value];
-  const ville=val('oj-ville');
+  const ville=placeFmt(val('oj-ville'));
   const date=dateFR(val('oj-date'));
   if(!date) return showErr('oj','Veuillez indiquer la date du prononcé.');
   if(cfg.cityOnly&&!ville) return showErr('oj','Veuillez indiquer la ville de la cour d\'appel.');
@@ -1091,9 +1153,9 @@ function genOJ(){
   if(cfg.cityOnly){base=esc(ville);}
   else{base=cfg.abbr;if(lg)base+=' '+lg;if(cfg.ville&&ville)base+=' '+esc(ville);}
   let after='';
-  if(cfg.div){const d=val('oj-div');if(d)after+=', div. '+esc(d);}
+  if(cfg.div){const d=placeFmt(val('oj-div'));if(d)after+=', div. '+esc(d);}
   if(cfg.cant){const c=val('oj-cant');if(c)after+=', '+cantonFmt(c);}
-  if(cfg.siege){const sg=val('oj-siege');if(sg){const el=/^[aeiouyàâäéèêëîïôöûü]/i.test(sg)?"d'":"de ";after+=', siège '+el+esc(sg);}}
+  if(cfg.siege){const sg=placeFmt(val('oj-siege'));if(sg){const el=/^[aeiouyàâäéèêëîïôöûü]/i.test(sg)?"d'":"de ";after+=', siège '+el+esc(sg);}}
   const chf=chamberFmt(val('oj-ch'));
   const cham=chf.html?' ('+chf.html+')':'';
   let ref=base+after+cham+', '+esc(date);
@@ -1104,10 +1166,10 @@ function genOJ(){
     if(!val('oj-page')) return showErr('oj','Veuillez indiquer la page (ou le numéro) : elle est requise pour une décision publiée dans une revue.');
     ref+=segRevue('oj');
   } else if(mode==='net'){
-    const rg=val('oj-rg'),site=val('oj-site');
+    const rg=rgFmt(val('oj-rg')),site=siteFmt(val('oj-site'));
     if(rg)ref+=', R.G. n° '+esc(rg);if(site)ref+=', disponible sur '+esc(site);
   } else {
-    const rg=val('oj-rg2');ref+=', inéd.'+(rg?', R.G. n° '+esc(rg):'');
+    const rg=rgFmt(val('oj-rg2'));ref+=', inéd.'+(rg?', R.G. n° '+esc(rg):'');
   }
   ref+=segMP();
   ref+=segNote('oj-note-t','oj-note-n');
@@ -1127,7 +1189,7 @@ function genCC(){
   // ajout /année si omis
   if(!/\//.test(num)){const y=yearOf(dv);if(y)num=num+'/'+y;}
   let ref=denom+', '+esc(date)+', n°'+esc(num);
-  const pass=val('cc-pass');if(pass)ref+=', '+esc(pass);
+  const pass=passFmt(val('cc-pass'));if(pass)ref+=', '+esc(pass);
   if(resolveRevue(val('cc-revue')).abbr && !val('cc-page')) return showErr('cc','Veuillez indiquer la page (ou le numéro) : elle est requise dès qu\'une revue est renseignée.');
   ref+=segRevue('cc');
   ref+=segNote('cc-note-t','cc-note-n');
@@ -1165,12 +1227,12 @@ function genCE(){
     }
   }
   if(req)ref+=', '+esc(req);
-  const pass=val('ce-pass');if(pass)ref+=', '+esc(pass);
+  const pass=passFmt(val('ce-pass'));if(pass)ref+=', '+esc(pass);
   // avis de l'auditeur (toujours un « avis »)
   const fct=val('ce-mp-fct');
   if(fct){const nom=fmtAuteurs(val('ce-mp-nom'));ref+=', avis '+fct+(nom?' '+esc(nom):'');}
   // publication en ligne : le site du Conseil d'État n'est pas reproduit
-  const site=val('ce-site');
+  const site=siteFmt(val('ce-site'));
   if(site && !/(raadvst-consetat|conseildetat|raadvst|consetat)\.be/i.test(site)){
     ref+=', disponible sur '+esc(site);
   }

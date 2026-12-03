@@ -282,7 +282,7 @@
       <label>Requérant(s) <span class="hint">(noms séparés par une virgule)</span></label>
       <input type="text" id="ce-req" placeholder="ex. Mansour  ou  Dupont, Durand, Martin">
       <div class="check"><input type="checkbox" id="ce-anon"><label for="ce-anon">Requérant anonyme — remplace par <code>X</code></label></div>
-      <p class="sub">1 : nom seul. 2 : « A et B ». 3 : « A, B et C ». 4 et plus : premier nom + « et crts. » (Guide, n° 157). Les majuscules sont corrigées et les formes de société abrégées (« société à responsabilité limitée » → « s.r.l. »).</p>
+      <p class="sub">1 : nom seul. 2 : « A et B ». 3 : « A, B et C ». 4 et plus : premier nom + « et crts. » (Guide, n° 157). Les majuscules sont corrigées et les formes de personnes morales remplacées par leur sigle officiel (« société à responsabilité limitée » → « SRL », « association sans but lucratif » → « ASBL »).</p>
       <label>Considérant / passage précis <span class="hint">(facultatif)</span></label>
       <input type="text" id="ce-pass" placeholder="ex. point 12">
 
@@ -890,43 +890,65 @@ function placeFmt(raw){
    initiales et sigles avec points en majuscules (S.A., A.S.B.L.). */
 function capNom(raw){
   let s=(raw||'').trim();if(!s)return'';
+  // casse mixte volontaire pour l'ensemble du nom (« Ligue des droits humains », « Van Severen ») : respectée,
+  // seule la première lettre est mise en majuscule ; les repères de formes de société sont ignorés pour ce test
+  const lettres=s.replace(/\u0001\d+\u0002|\u0003[^\u0004]*\u0004/g,'');
+  if(!isMono(lettres)){
+    let fait=false;
+    return s.split(/(\s+)/).map(t=>{
+      if(fait||/^\s+$/.test(t)||/^[\u0001\u0003]/.test(t)) return t;   // espaces et repères de sigle ignorés
+      fait=true; return t.replace(/\p{L}/u,c=>c.toUpperCase());
+    }).join('');
+  }
   return s.split(/\s+/).map((tok,i)=>{
     if(/\./.test(tok)) return tok.toUpperCase();
     if(i>0 && isMono(tok) && PETITS_MOTS.has(tok.toLowerCase())) return tok.toLowerCase();
     return capWord(tok);
   }).join(' ');
 }
-/* Formes de sociétés et d'associations de droit belge : dénomination complète ou sigle
-   -> abréviation en minuscules avec points, sur le modèle du Guide (« s.a. Sagevas et crts. »).
+/* Formes de personnes morales de droit belge (Code des sociétés et des associations) :
+   la dénomination complète ou le sigle saisi est remplacé par le SIGLE OFFICIEL.
    Ordre : des expressions les plus longues aux plus courtes. */
 const FORMES_SOC=[
- ["société privée à responsabilité limitée unipersonnelle","s.p.r.l.u."],
- ["société privée à responsabilité limitée","s.p.r.l."],
- ["société coopérative à responsabilité limitée","s.c.r.l."],
- ["société coopérative à responsabilité illimitée","s.c.r.i."],
- ["société à responsabilité limitée","s.r.l."],
- ["société en commandite par actions","s.c.a."],
- ["société en commandite simple","s.c.s."],
- ["société en commandite","s.comm."],
- ["société en nom collectif","s.n.c."],
- ["société coopérative","s.c."],
- ["société anonyme","s.a."],
- ["société européenne","s.e."],
- ["société agricole","s.agr."],
- ["groupement d'intérêt économique","g.i.e."],
- ["association internationale sans but lucratif","a.i.s.b.l."],
- ["association sans but lucratif","a.s.b.l."],
- ["besloten vennootschap met beperkte aansprakelijkheid","b.v.b.a."],
- ["coöperatieve vennootschap met beperkte aansprakelijkheid","c.v.b.a."],
- ["besloten vennootschap","b.v."],
- ["naamloze vennootschap","n.v."],
- ["coöperatieve vennootschap","c.v."],
- ["commanditaire vennootschap","comm.v."],
- ["vennootschap onder firma","v.o.f."],
- ["vereniging zonder winstoogmerk","v.z.w."]
+ // Anciennes formes (décisions antérieures au CSA) — placées en tête car plus longues
+ ["société privée à responsabilité limitée unipersonnelle","SPRLU"],
+ ["société privée à responsabilité limitée","SPRL"],
+ ["société coopérative à responsabilité limitée","SCRL"],
+ ["société coopérative à responsabilité illimitée","SCRI"],
+ ["société en commandite simple","SCS"],
+ ["société en commandite par actions","SCA"],
+ ["besloten vennootschap met beperkte aansprakelijkheid","BVBA"],
+ ["coöperatieve vennootschap met beperkte aansprakelijkheid","CVBA"],
+ // Sociétés dotées de la personnalité juridique (CSA)
+ ["société coopérative européenne","SCE"],
+ ["société à responsabilité limitée","SRL"],        // remplace l'ancienne SPRL
+ ["société en nom collectif","SNC"],
+ ["société en commandite","SComm"],                  // remplace l'ancienne SCS
+ ["société coopérative","SC"],                       // remplace notamment l'ancienne SCRL
+ ["société anonyme","SA"],
+ ["société européenne","SE"],
+ ["groupement européen d'intérêt économique","GEIE"],
+ ["groupement d'intérêt économique","GIE"],
+ // Associations et fondations
+ ["association internationale sans but lucratif","AISBL"],
+ ["association sans but lucratif","ASBL"],
+ ["internationale vereniging zonder winstoogmerk","IVZW"],
+ ["vereniging zonder winstoogmerk","VZW"],
+ ["Vereinigung ohne Gewinnerzielungsabsicht","VoG"],
+ // Formes néerlandaises des sociétés
+ ["besloten vennootschap","BV"],
+ ["naamloze vennootschap","NV"],
+ ["coöperatieve vennootschap","CV"],
+ ["vennootschap onder firma","VOF"],
+ ["commanditaire vennootschap","CommV"]
 ];
-/* sigles saisis avec ou sans points, en majuscules ou minuscules (SRL, S.R.L., Srl, ASBL…) */
-const SIGLES_SOC={};FORMES_SOC.forEach(([,a])=>{SIGLES_SOC[a.replace(/\./g,'')]=a;});
+/* Anciennes formes (avant le CSA) : conservées telles quelles si la décision les mentionne,
+   le sigle étant seulement remis en majuscules (SPRL, SCRL…). */
+const SIGLES_ANCIENS=[]; // les anciennes formes figurent déjà dans FORMES_SOC
+/* sigles saisis avec ou sans points, en majuscules ou minuscules (SRL, S.R.L., srl, Srl, ASBL…) */
+const SIGLES_SOC={};
+FORMES_SOC.forEach(([,a])=>{SIGLES_SOC[a.toLowerCase()]=a;});
+SIGLES_ANCIENS.forEach(a=>{SIGLES_SOC[a.toLowerCase()]=a;});
 /* motif insensible aux accents, aux espaces multiples et au type d'apostrophe */
 function motifSoc(p){
   return p.replace(/[éèêe]/g,'[éèêe]').replace(/[àa]/g,'[àa]').replace(/[öo]/g,'[öo]')
@@ -934,7 +956,12 @@ function motifSoc(p){
 }
 const MOTIFS_SOC=FORMES_SOC.map(([full])=>new RegExp('(?<![\\p{L}])'+motifSoc(full)+'(?![\\p{L}])','giu'));
 /* Un requérant : forme de société abrégée + nom en casse correcte */
-function requerantFmt(raw){
+/* Entrée en vigueur du Code des sociétés et des associations : avant cette date, la société
+   à responsabilité limitée n'existait pas encore — c'était une SPRL. */
+const DATE_CSA='2019-05-01';
+function requerantFmt(raw,dateISO){
+  const avantCSA=!!dateISO && dateISO<DATE_CSA;
+  const sigle=a=>(avantCSA&&a==='SRL')?'SPRL':a;   // décision antérieure au CSA : SRL -> SPRL
   let s=(raw||'').trim();if(!s) return '';
   MOTIFS_SOC.forEach((re,i)=>{s=s.replace(re,'\u0001'+i+'\u0002');});   // dénominations complètes
   s=s.split(/\s+/).map(tok=>{                                             // sigles isolés
@@ -942,7 +969,7 @@ function requerantFmt(raw){
     return SIGLES_SOC[k]?'\u0003'+k+'\u0004':tok;
   }).join(' ');
   s=capNom(s);
-  return s.replace(/\u0001(\d+)\u0002/g,(m,i)=>FORMES_SOC[i][1]).replace(/\u0003(.+?)\u0004/g,(m,k)=>SIGLES_SOC[k]);
+  return s.replace(/\u0001(\d+)\u0002/g,(m,i)=>sigle(FORMES_SOC[i][1])).replace(/\u0003(.+?)\u0004/g,(m,k)=>sigle(SIGLES_SOC[k.toLowerCase()]||k));
 }
 
 /* Tome / partie : chiffre romain en majuscules (« i » -> « I ») */
@@ -1038,16 +1065,31 @@ function natureFmt(s){
 }
 function chamberFmt(raw){
   // les mentions de chambre s'écrivent en minuscules (« 1re ch. », « réf. », « ch. cons. »)
-  const low=(raw||'').toLowerCase().replace(/’/g,"'").trim();
+  // « 6ch » collé -> « 6 ch »
+  const low=(raw||'').toLowerCase().replace(/’/g,"'").replace(/(\d)(ch)/g,'$1 $2').trim();
   let out;
-  // N° de chambre suivi éventuellement d'une nature : « 6 réf », « 6 référé », « 6e chambre des référés »
-  // -> « 6e ch. réf. »
-  // le suffixe ordinal doit être collé au nombre (« 6e ») : « 6 ref » ne doit pas être lu « 6re + f »
-  const m=low.match(/^(\d+)(?:ère|ème|eme|er|re|e|ᵉ)?(?![\p{L}])\s*(?:chambres?(?![\p{L}])|ch\.?(?![\p{L}]))?\s*(.*)$/u);
-  if(m){
-    const n=m[1];
-    let nat=natureFmt(m[2]);
-    out=n+(n==='1'?'re':'e')+' ch.'+(nat?' '+nat:'');
+  /* Ordre imposé par le Guide, quel que soit l'ordre de saisie : numéro + « ch. » + nature.
+     « 6 réf », « 6e réf. ch. », « réf 6 », « chambre 6 référé », « VIe ch. réf. » -> « 6e ch. réf. »
+     Le numéro est repéré où qu'il se trouve ; le suffixe ordinal doit être collé au nombre
+     (« 6 ref » n'est pas lu « 6re + f »). Chiffres romains convertis en chiffres arabes
+     (Guide, n° 156 : même si le Conseil d'État utilise lui-même des chiffres romains). */
+  let n=null, rest=low;
+  const ma=low.match(/(?<![\p{L}\d])(\d+)(?:ère|ème|eme|er|re|e|ᵉ)?(?![\p{L}\d])/u);
+  if(ma){ n=ma[1]; rest=low.slice(0,ma.index)+' '+low.slice(ma.index+ma[0].length); }
+  else{
+    const mr=low.match(/(?<![\p{L}])([ivx]+)(?:ère|ème|eme|er|re|e)(?![\p{L}])/u);
+    if(mr){
+      const R={i:1,v:5,x:10};let v=0;const s=mr[1];
+      for(let k=0;k<s.length;k++){const a=R[s[k]],b=R[s[k+1]]||0;v+=a<b?-a:a;}
+      n=String(v); rest=low.slice(0,mr.index)+' '+low.slice(mr.index+mr[0].length);
+    }
+  }
+  if(n){
+    let nat=natureFmt(rest.replace(/\s+/g,' ').trim());
+    // retirer les mentions « ch. » / « chambre » isolées (reconstruites ci-dessous), sauf « ch. cons. »
+    nat=nat.replace(/(^|\s)(?:chambres?|ch\.?)(?!\S)(?!\s*cons)/g,' ').replace(/\s+/g,' ').trim();
+    const suf=(n==='1'?'re':'e');
+    out = /^ch\. cons\./.test(nat) ? n+suf+' '+nat : n+suf+' ch.'+(nat?' '+nat:'');
   } else {
     out=natureFmt(low);
   }
@@ -1292,7 +1334,8 @@ function genCE(){
       // séparateurs acceptés : virgule, point-virgule, et le « et » final (« A, B et C »)
       let segs=raw.split(/\s*[,;]\s*/).map(s=>s.trim()).filter(Boolean);
       if(segs.length){const last=segs.pop();const p=last.split(/\s+et\s+/i);segs.push(...(p.length>1?[p.slice(0,-1).join(' et '),p[p.length-1]]:[last]));}
-      const noms=segs.map(requerantFmt).filter(Boolean);
+      const dISO=val('ce-date');
+      const noms=segs.map(x=>requerantFmt(x,dISO)).filter(Boolean);
       // Guide n°157 : 2 -> « A et B » ; 3 -> « A, B et C » ; 4 et plus -> « A et crts. »
       if(noms.length===1)req=noms[0];
       else if(noms.length<=3)req=noms.slice(0,-1).join(', ')+' et '+noms[noms.length-1];
